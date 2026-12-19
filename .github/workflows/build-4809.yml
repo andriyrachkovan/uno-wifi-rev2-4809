@@ -1,1 +1,46 @@
 
+name: Build ATmega4809 Firmware
+
+on:
+  push:
+    paths:
+      - "4809_5/**"
+      - ".github/workflows/build-4809.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Arduino CLI
+        uses: arduino/setup-arduino-cli@v1
+
+      - name: Install megaAVR core
+        run: |
+          arduino-cli config init
+          arduino-cli core update-index
+          arduino-cli core install arduino:megaavr
+
+      - name: Compile for Arduino Uno WiFi Rev2
+        run: |
+          arduino-cli compile \
+            --fqbn arduino:megaavr:uno2018 \
+            --export-binaries \
+            --output-dir ./build \
+            ./4809_5
+
+      - name: Convert HEX to BIN
+        run: |
+          HEX_FILE=$(find ./build -name "*.hex" ! -name "*bootloader*" | head -n 1)
+          avr-objcopy -I ihex -O binary "$HEX_FILE" ./build/firmware_4809.bin
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: atmega4809-firmware
+          path: |
+            ./build/*.hex
+            ./build/firmware_4809.bin
