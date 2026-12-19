@@ -1,4 +1,3 @@
-
 name: Build ATmega4809 Firmware
 
 on:
