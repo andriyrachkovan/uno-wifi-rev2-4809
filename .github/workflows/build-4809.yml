@@ -1,7 +1,7 @@
 name: Build ATmega4809 App (0x2000)
 
 on:
-  push:
+  push: 
     paths:
       - "4809_5/**"
       - "app_0x2000.x"
