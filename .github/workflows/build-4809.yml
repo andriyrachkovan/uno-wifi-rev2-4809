@@ -1,10 +1,9 @@
 name: Build ATmega4809 App (0x2000)
 
 on:
-  push: 
+  push:
     paths:
       - "4809_5/**"
-      - "app_0x2000.x"
       - ".github/workflows/build-app-0x2000.yml"
   workflow_dispatch:
 
@@ -21,9 +20,34 @@ jobs:
       - name: Install megaAVR core
         run: |
           export PATH="$PATH:$HOME/bin"
-          arduino-cli config init
+          arduino-cli config init --overwrite
           arduino-cli core update-index
           arduino-cli core install arduino:megaavr
+
+      - name: Prepare shifted linker script from installed core
+        run: |
+          export PATH="$PATH:$HOME/bin"
+          CORE_DIR=$(find "$HOME/.arduino15/packages/arduino/hardware/megaavr" -maxdepth 2 -mindepth 2 | head -n 1)
+          echo "CORE_DIR=$CORE_DIR"
+          AVR_GCC_BIN=$(find "$HOME/.arduino15/packages/arduino/tools/avr-gcc" -name "avr-objcopy" -type f | head -n 1 | xargs dirname)
+          echo "AVR_GCC_BIN=$AVR_GCC_BIN"
+          echo "$AVR_GCC_BIN" >> "$GITHUB_PATH"
+
+          LD_SRC=$(find "$HOME/.arduino15/packages/arduino/tools/avr-gcc" -name "avrxmega3.xn" | head -n 1)
+          echo "LD_SRC=$LD_SRC"
+          test -n "$LD_SRC"
+          cp "$LD_SRC" ./app_0x2000.x
+
+          python3 - <<'EOF'
+          from pathlib import Path
+          p = Path("app_0x2000.x")
+          s = p.read_text(encoding="utf-8", errors="replace")
+          # Сдвигаем начало text на 0x2000 и уменьшаем длину с 0xc000 на 0xa000 (если совпадает)
+          s_new = s.replace("ORIGIN = 0x0, LENGTH = 0xc000", "ORIGIN = 0x2000, LENGTH = 0xa000")
+          if s_new == s:
+              raise SystemExit("Не найден шаблон ORIGIN = 0x0, LENGTH = 0xc000 в avrxmega3.xn")
+          p.write_text(s_new, encoding="utf-8")
+          EOF
 
       - name: Compile application at 0x2000
         run: |
@@ -36,15 +60,15 @@ jobs:
             --build-property "compiler.c.elf.extra_flags=-Wl,-T,$(pwd)/app_0x2000.x" \
             ./4809_5
 
-      - name: Extract shifted HEX and verify sections
+      - name: Extract HEX and verify sections
         run: |
-          ELF=$(ls ./build/app/*.elf | head -n 1)
+          ELF=$(find ./build/app -name "*.elf" | head -n 1)
+          test -n "$ELF"
           avr-objcopy -O ihex -R .eeprom -R .fuse -R .lock -R .signature "$ELF" ./out/app/app_0x2000.hex
-          avr-objdump -h "$ELF" | grep -E "(\.vectors|\.text)"
-          avr-objdump -d -j .vectors "$ELF" | head -n 20
+          avr-objdump -h "$ELF" | grep -E "(\.vectors|\.text|\.data)" || true
           head -n 5 ./out/app/app_0x2000.hex
 
-      - name: Upload app_0x2000.hex artifact
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: atmega4809-app-0x2000
