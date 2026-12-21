@@ -4,7 +4,7 @@ on:
   push:
     paths:
       - "4809_5/**"
-      - ".github/workflows/build-app-0x2000.yml"
+      - ".github/workflows/build-4809.yml"
   workflow_dispatch:
 
 jobs:
