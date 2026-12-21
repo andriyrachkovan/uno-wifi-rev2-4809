@@ -1,125 +1,67 @@
-/* Linker script for ATmega4809 application shifted to 0x2000 (BOOTEND = 0x20) */
-OUTPUT_FORMAT("elf32-avr","elf32-avr","elf32-avr")
-OUTPUT_ARCH(avr:103)
+name: Build ATmega4809 Firmware
 
-MEMORY
-{
-  text      (rx!ai) : ORIGIN = 0x2000, LENGTH = 0xA000
-  data      (rw!x)  : ORIGIN = 0x803e00, LENGTH = 0x1800
-  eeprom    (rw!x)  : ORIGIN = 0x810000, LENGTH = 0x100
-  fuse      (rw!x)  : ORIGIN = 0x820000, LENGTH = 32
-  lock      (rw!x)  : ORIGIN = 0x830000, LENGTH = 16
-  signature (rw!x)  : ORIGIN = 0x840000, LENGTH = 16
-  user_signatures (rw!x) : ORIGIN = 0x850000, LENGTH = 64
-}
+on:
+  push:
+    paths:
+      - "4809_5/**"
+      - "bootloader/**"
+      - ".github/workflows/build-4809.yml"
+  workflow_dispatch:
 
-SECTIONS
-{
-  /* Vector table and startup code at 0x2000 */
-  .vectors :
-  {
-    KEEP(*(.vectors))
-    KEEP(*(.vectors.*))
-  } > text
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  .progmem.gcc_isr :
-  {
-    *(.progmem.gcc_isr)
-  } > text
+      - name: Install Arduino CLI
+        uses: arduino/setup-arduino-cli@v1
 
-  .progmem.isr :
-  {
-    *(.progmem.isr)
-  } > text
+      - name: Install megaAVR core
+        run: |
+          export PATH="$PATH:$HOME/bin"
+          arduino-cli config init
+          arduino-cli core update-index
+          arduino-cli core install arduino:megaavr
 
-  .text :
-  {
-    *(.ctors)
-    *(.dtors)
-    *(.init0)
-    *(.init1)
-    *(.init2)
-    *(.init3)
-    *(.init4)
-    *(.init5)
-    *(.init6)
-    *(.init7)
-    *(.init8)
-    *(.init9)
-    *(.text)
-    . = ALIGN(2);
-    *(.text.*)
-    . = ALIGN(2);
-    *(.fini9)
-    *(.fini8)
-    *(.fini7)
-    *(.fini6)
-    *(.fini5)
-    *(.fini4)
-    *(.fini3)
-    *(.fini2)
-    *(.fini1)
-    *(.fini0)
-    . = ALIGN(2);
-    _etext = . ;
-  } > text
+      - name: Compile bootloader (0x0000)
+        run: |
+          export PATH="$PATH:$HOME/bin"
+          arduino-cli compile \
+            --fqbn arduino:megaavr:uno2018 \
+            --build-path ./build/boot \
+            --output-dir ./out/boot \
+            ./bootloader
+          avr-objdump -h ./build/boot/*.elf | grep -E "(\.text|\.vectors)"
 
-  .rodata :
-  {
-    *(.rodata)
-    *(.rodata*)
-    *(.gnu.linkonce.r.*)
-  } > text
+      - name: Compile application (0x2000)
+        run: |
+          export PATH="$PATH:$HOME/bin"
+          arduino-cli compile \
+            --fqbn arduino:megaavr:uno2018 \
+            --build-path ./build/app \
+            --output-dir ./out/app \
+            --build-property "compiler.c.elf.extra_flags=-Wl,--section-start=.text=0x2000" \
+            ./4809_5
+          avr-objdump -h ./build/app/*.elf | grep -E "(\.text|\.vectors)"
 
-  .data :
-  {
-    PROVIDE (__data_start = .) ;
-    *(.data)
-    *(.data*)
-    *(.gnu.linkonce.d.*)
-    . = ALIGN(2);
-    _edata = . ;
-    PROVIDE (__data_end = .) ;
-  } > data AT> text
+      - name: Merge HEX files
+        run: |
+          mkdir -p ./out/merged
+          python3 - <<'EOF'
+          def load_hex(path):
+              lines = open(path, "r", encoding="utf-8").read().splitlines()
+              return [l for l in lines if not l.startswith(":00000001FF")]
 
-  .bss :
-  {
-    PROVIDE (__bss_start = .) ;
-    *(.bss)
-    *(.bss*)
-    *(.gnu.linkonce.b.*)
-    *(COMMON)
-    PROVIDE (__bss_end = .) ;
-  } > data
+          boot = load_hex("./out/boot/*.ino.hex") # замените на точное имя файла
+          app = load_hex("./out/app/4809_5.ino.hex")
+          with open("./out/merged/combined.hex", "w", encoding="utf-8") as f:
+              f.write("\n".join(boot + app + [":00000001FF"]) + "\n")
+          EOF
 
-  __data_load_start = LOADADDR(.data);
-  __data_load_end = __data_load_start + SIZEOF(.data);
-
-  .eeprom :
-  {
-    *(.eeprom*)
-  } > eeprom
-
-  .fuse :
-  {
-    KEEP(*(.fuse))
-    KEEP(*(.lfuse))
-    KEEP(*(.hfuse))
-    KEEP(*(.efuse))
-  } > fuse
-
-  .lock :
-  {
-    KEEP(*(.lock*))
-  } > lock
-
-  .signature :
-  {
-    KEEP(*(.signature*))
-  } > signature
-
-  .user_signatures :
-  {
-    KEEP(*(.user_signatures*))
-  } > user_signatures
-}
+      - name: Upload HEX artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: atmega4809-firmware
+          path: ./out/merged/*.hex
