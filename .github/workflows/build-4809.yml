@@ -1,40 +1,125 @@
-name: Build ATmega4809 Firmware
+/* Linker script for ATmega4809 application shifted to 0x2000 (BOOTEND = 0x20) */
+OUTPUT_FORMAT("elf32-avr","elf32-avr","elf32-avr")
+OUTPUT_ARCH(avr:103)
 
-on:
-  push:
-    paths:
-      - "4809_5/**"
-      - ".github/workflows/build-4809.yml"
-  workflow_dispatch:
+MEMORY
+{
+  text      (rx!ai) : ORIGIN = 0x2000, LENGTH = 0xA000
+  data      (rw!x)  : ORIGIN = 0x803e00, LENGTH = 0x1800
+  eeprom    (rw!x)  : ORIGIN = 0x810000, LENGTH = 0x100
+  fuse      (rw!x)  : ORIGIN = 0x820000, LENGTH = 32
+  lock      (rw!x)  : ORIGIN = 0x830000, LENGTH = 16
+  signature (rw!x)  : ORIGIN = 0x840000, LENGTH = 16
+  user_signatures (rw!x) : ORIGIN = 0x850000, LENGTH = 64
+}
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+SECTIONS
+{
+  /* Vector table and startup code at 0x2000 */
+  .vectors :
+  {
+    KEEP(*(.vectors))
+    KEEP(*(.vectors.*))
+  } > text
 
-      - name: Install Arduino CLI
-        uses: arduino/setup-arduino-cli@v1
+  .progmem.gcc_isr :
+  {
+    *(.progmem.gcc_isr)
+  } > text
 
-      - name: Install megaAVR core
-        run: |
-          export PATH="$PATH:$HOME/bin"
-          arduino-cli config init
-          arduino-cli core update-index
-          arduino-cli core install arduino:megaavr
+  .progmem.isr :
+  {
+    *(.progmem.isr)
+  } > text
 
-      - name: Compile for Arduino Uno WiFi Rev2
-        run: |
-          export PATH="$PATH:$HOME/bin"
-          arduino-cli compile \
-            --fqbn arduino:megaavr:uno2018 \
-            --export-binaries \
-            --output-dir ./build \
-            ./4809_5
+  .text :
+  {
+    *(.ctors)
+    *(.dtors)
+    *(.init0)
+    *(.init1)
+    *(.init2)
+    *(.init3)
+    *(.init4)
+    *(.init5)
+    *(.init6)
+    *(.init7)
+    *(.init8)
+    *(.init9)
+    *(.text)
+    . = ALIGN(2);
+    *(.text.*)
+    . = ALIGN(2);
+    *(.fini9)
+    *(.fini8)
+    *(.fini7)
+    *(.fini6)
+    *(.fini5)
+    *(.fini4)
+    *(.fini3)
+    *(.fini2)
+    *(.fini1)
+    *(.fini0)
+    . = ALIGN(2);
+    _etext = . ;
+  } > text
 
-      - name: Upload HEX artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: atmega4809-firmware
-          path: ./build/*.hex
+  .rodata :
+  {
+    *(.rodata)
+    *(.rodata*)
+    *(.gnu.linkonce.r.*)
+  } > text
+
+  .data :
+  {
+    PROVIDE (__data_start = .) ;
+    *(.data)
+    *(.data*)
+    *(.gnu.linkonce.d.*)
+    . = ALIGN(2);
+    _edata = . ;
+    PROVIDE (__data_end = .) ;
+  } > data AT> text
+
+  .bss :
+  {
+    PROVIDE (__bss_start = .) ;
+    *(.bss)
+    *(.bss*)
+    *(.gnu.linkonce.b.*)
+    *(COMMON)
+    PROVIDE (__bss_end = .) ;
+  } > data
+
+  __data_load_start = LOADADDR(.data);
+  __data_load_end = __data_load_start + SIZEOF(.data);
+
+  .eeprom :
+  {
+    *(.eeprom*)
+  } > eeprom
+
+  .fuse :
+  {
+    KEEP(*(.fuse))
+    KEEP(*(.lfuse))
+    KEEP(*(.hfuse))
+    KEEP(*(.efuse))
+  } > fuse
+
+  .lock :
+  {
+    KEEP(*(.lock*))
+  } > lock
+
+  .signature :
+  {
+    KEEP(*(.signature*))
+  } > signature
+
+  .user_signatures :
+  {
+    KEEP(*(.user_signatures*))
+  } > user_signatures
+}
