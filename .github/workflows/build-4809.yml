@@ -1,15 +1,15 @@
-name: Build ATmega4809 Firmware
+name: Build ATmega4809 App (0x2000)
 
 on:
   push:
     paths:
       - "4809_5/**"
-      - "bootloader/**"
-      - ".github/workflows/build-4809.yml"
+      - "app_0x2000.x"
+      - ".github/workflows/build-app-0x2000.yml"
   workflow_dispatch:
 
 jobs:
-  build:
+  build-app-0x2000:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,43 +25,27 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install arduino:megaavr
 
-      - name: Compile bootloader (0x0000)
+      - name: Compile application at 0x2000
         run: |
           export PATH="$PATH:$HOME/bin"
-          arduino-cli compile \
-            --fqbn arduino:megaavr:uno2018 \
-            --build-path ./build/boot \
-            --output-dir ./out/boot \
-            ./bootloader
-          avr-objdump -h ./build/boot/*.elf | grep -E "(\.text|\.vectors)"
-
-      - name: Compile application (0x2000)
-        run: |
-          export PATH="$PATH:$HOME/bin"
+          mkdir -p ./build/app ./out/app
           arduino-cli compile \
             --fqbn arduino:megaavr:uno2018 \
             --build-path ./build/app \
             --output-dir ./out/app \
-            --build-property "compiler.c.elf.extra_flags=-Wl,--section-start=.text=0x2000" \
+            --build-property "compiler.c.elf.extra_flags=-Wl,-T,$(pwd)/app_0x2000.x" \
             ./4809_5
-          avr-objdump -h ./build/app/*.elf | grep -E "(\.text|\.vectors)"
 
-      - name: Merge HEX files
+      - name: Extract shifted HEX and verify sections
         run: |
-          mkdir -p ./out/merged
-          python3 - <<'EOF'
-          def load_hex(path):
-              lines = open(path, "r", encoding="utf-8").read().splitlines()
-              return [l for l in lines if not l.startswith(":00000001FF")]
+          ELF=$(ls ./build/app/*.elf | head -n 1)
+          avr-objcopy -O ihex -R .eeprom -R .fuse -R .lock -R .signature "$ELF" ./out/app/app_0x2000.hex
+          avr-objdump -h "$ELF" | grep -E "(\.vectors|\.text)"
+          avr-objdump -d -j .vectors "$ELF" | head -n 20
+          head -n 5 ./out/app/app_0x2000.hex
 
-          boot = load_hex("./out/boot/*.ino.hex") # замените на точное имя файла
-          app = load_hex("./out/app/4809_5.ino.hex")
-          with open("./out/merged/combined.hex", "w", encoding="utf-8") as f:
-              f.write("\n".join(boot + app + [":00000001FF"]) + "\n")
-          EOF
-
-      - name: Upload HEX artifacts
+      - name: Upload app_0x2000.hex artifact
         uses: actions/upload-artifact@v4
         with:
-          name: atmega4809-firmware
-          path: ./out/merged/*.hex
+          name: atmega4809-app-0x2000
+          path: ./out/app/app_0x2000.hex
